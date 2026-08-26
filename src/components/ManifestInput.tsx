@@ -23,7 +23,7 @@ export function ManifestInput({
         type="url"
         value={manifestUrl}
         onChange={(e) => onManifestUrlChange(e.target.value)}
-        placeholder="Cole a URL do manifest HLS (.m3u8) ou DASH (.mpd)"
+        placeholder="Cole a URL do .m3u8/.mpd ou abra com ?url=https://..."
         className="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
       />
 

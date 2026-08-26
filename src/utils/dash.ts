@@ -55,7 +55,65 @@ function textContent(el: Element): string {
   return (el.textContent ?? '').trim();
 }
 
+function elementsByLocalName(root: ParentNode, localName: string): Element[] {
+  const lower = localName.toLowerCase();
+  return Array.from(
+    (root as Document | Element).getElementsByTagNameNS?.('*', localName) ??
+      (root as Document | Element).getElementsByTagName(localName)
+  ).filter((el) => el.localName.toLowerCase() === lower);
+}
+
+function decodeScte35Binary(base64: string): Partial<Scte35Cue> | null {
+  try {
+    const normalized = base64.replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(normalized);
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    if (bytes.length < 20 || bytes[0] !== 0xfc) return null;
+
+    const spliceCommandType = bytes[13];
+    if (spliceCommandType !== 0x05) {
+      return {
+        type: 'SCTE35-SIGNAL',
+        base64Payload: base64,
+      };
+    }
+
+    const spliceEventId =
+      ((bytes[14] << 24) | (bytes[15] << 16) | (bytes[16] << 8) | bytes[17]) >>> 0;
+    const flags = bytes[19];
+    const outOfNetwork = (flags & 0x80) !== 0;
+
+    return {
+      type: outOfNetwork ? 'SCTE35-CUE-OUT' : 'SCTE35-CUE-IN',
+      outOfNetwork,
+      spliceEventId: String(spliceEventId),
+      base64Payload: base64,
+    };
+  } catch {
+    return {
+      type: 'SCTE35-SIGNAL',
+      base64Payload: base64,
+    };
+  }
+}
+
 function inferCueFromEventPayload(payload: string, eventXml: string): Scte35Cue {
+  const binaryCue =
+    /^[A-Za-z0-9+/_=-]+$/.test(payload.trim()) && payload.trim().length > 16
+      ? decodeScte35Binary(payload.trim())
+      : null;
+
+  if (binaryCue?.type) {
+    return {
+      type: binaryCue.type,
+      outOfNetwork: binaryCue.outOfNetwork,
+      spliceEventId: binaryCue.spliceEventId,
+      duration: binaryCue.duration,
+      base64Payload: binaryCue.base64Payload ?? payload.trim(),
+      rawTag: eventXml.slice(0, 500),
+    };
+  }
+
   const upper = payload.toUpperCase();
   let type: Scte35Cue['type'] = 'SCTE35-SIGNAL';
 
@@ -106,9 +164,7 @@ function inferCueFromEventPayload(payload: string, eventXml: string): Scte35Cue 
 
   if (/^[A-Za-z0-9+/=]+$/.test(payload) && payload.length > 16) {
     cue.base64Payload = payload;
-  } else if (payload.includes('<')) {
-    // XML payload; keep a compact base64-looking field empty
-  } else if (payload.length > 0) {
+  } else if (payload.length > 0 && !payload.includes('<')) {
     cue.base64Payload = payload.slice(0, 200);
   }
 
@@ -123,14 +179,14 @@ function parseEventStreams(
   defaultTimescale: number
 ): Segment[] {
   const segments: Segment[] = [];
-  const eventStreams = Array.from(root.getElementsByTagName('EventStream'));
+  const eventStreams = elementsByLocalName(root, 'EventStream');
 
   for (const stream of eventStreams) {
     const scheme = attr(stream, 'schemeIdUri');
     if (!isScte35Scheme(scheme)) continue;
 
     const timescale = parseNumber(attr(stream, 'timescale')) ?? defaultTimescale;
-    const events = Array.from(stream.getElementsByTagName('Event'));
+    const events = elementsByLocalName(stream, 'Event');
 
     for (const event of events) {
       const presentationTicks = parseNumber(attr(event, 'presentationTime')) ?? 0;
@@ -142,11 +198,11 @@ function parseEventStreams(
         : undefined;
 
       const binary =
-        Array.from(event.getElementsByTagName('Signal'))
-          .flatMap((signal) => Array.from(signal.getElementsByTagName('Binary')))
+        elementsByLocalName(event, 'Signal')
+          .flatMap((signal) => elementsByLocalName(signal, 'Binary'))
           .map(textContent)
           .find(Boolean) ??
-        Array.from(event.getElementsByTagName('Binary')).map(textContent).find(Boolean);
+        elementsByLocalName(event, 'Binary').map(textContent).find(Boolean);
 
       const payload = binary || textContent(event) || event.outerHTML;
       const cue = inferCueFromEventPayload(payload, event.outerHTML);
@@ -229,24 +285,48 @@ function parseVideoRepresentations(
   return variants.sort((a, b) => (b.bandwidth ?? 0) - (a.bandwidth ?? 0));
 }
 
+function expandDashTemplate(
+  template: string,
+  values: { number?: number; time?: number; representationId?: string }
+): string {
+  return template
+    .replace(/\$RepresentationID\$/g, values.representationId ?? '0')
+    .replace(/\$Number(?:%0(\d+)d)?\$/g, (_match, width) => {
+      const number = String(values.number ?? 0);
+      return width ? number.padStart(Number(width), '0') : number;
+    })
+    .replace(/\$Time\$/g, String(values.time ?? 0));
+}
+
 function parseSegmentTimeline(
   mpd: Element,
   manifestUrl: string
 ): Segment[] {
   const segments: Segment[] = [];
-  const templates = Array.from(mpd.getElementsByTagName('SegmentTemplate'));
+  const templates = elementsByLocalName(mpd, 'SegmentTemplate');
 
   for (const template of templates) {
+    const representation = template.closest('Representation');
+    const adaptation = template.closest('AdaptationSet');
+    const contentType = (
+      attr(adaptation ?? template, 'contentType') ??
+      attr(representation ?? template, 'mimeType') ??
+      ''
+    ).toLowerCase();
+
+    if (contentType.includes('audio')) continue;
+
+    const representationId = attr(representation ?? template, 'id') ?? '0';
     const timescale = parseNumber(attr(template, 'timescale')) ?? 1;
     const media = attr(template, 'media') ?? 'segment-$Number$.m4s';
     const startNumber = parseNumber(attr(template, 'startNumber')) ?? 1;
     const fixedDuration = parseNumber(attr(template, 'duration'));
-    const timeline = template.getElementsByTagName('SegmentTimeline')[0];
+    const timeline = elementsByLocalName(template, 'SegmentTimeline')[0];
 
     if (timeline) {
       let number = startNumber;
       let time = 0;
-      const sElements = Array.from(timeline.getElementsByTagName('S'));
+      const sElements = elementsByLocalName(timeline, 'S');
 
       for (const s of sElements) {
         const t = parseNumber(attr(s, 't'));
@@ -256,10 +336,11 @@ function parseSegmentTimeline(
 
         for (let i = 0; i <= r; i += 1) {
           const durationSec = ticksToSeconds(d, timescale);
-          const uri = media
-            .replace('$Number$', String(number))
-            .replace('$Number%05d$', String(number).padStart(5, '0'))
-            .replace('$Time$', String(time));
+          const uri = expandDashTemplate(media, {
+            number,
+            time,
+            representationId,
+          });
 
           segments.push({
             uri: new URL(uri, manifestUrl).toString(),
@@ -273,11 +354,10 @@ function parseSegmentTimeline(
         }
       }
     } else if (fixedDuration) {
-      // Without timeline, emit a representative window of recent segments
       const durationSec = ticksToSeconds(fixedDuration, timescale);
       for (let i = 0; i < 12; i += 1) {
         const number = startNumber + i;
-        const uri = media.replace('$Number$', String(number));
+        const uri = expandDashTemplate(media, { number, representationId });
         segments.push({
           uri: new URL(uri, manifestUrl).toString(),
           duration: durationSec,
@@ -287,11 +367,11 @@ function parseSegmentTimeline(
     }
   }
 
-  const segmentLists = Array.from(mpd.getElementsByTagName('SegmentList'));
+  const segmentLists = elementsByLocalName(mpd, 'SegmentList');
   for (const list of segmentLists) {
     const timescale = parseNumber(attr(list, 'timescale')) ?? 1;
     const duration = parseNumber(attr(list, 'duration'));
-    const urls = Array.from(list.getElementsByTagName('SegmentURL'));
+    const urls = elementsByLocalName(list, 'SegmentURL');
 
     urls.forEach((segmentUrl, index) => {
       const media = attr(segmentUrl, 'media');

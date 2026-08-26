@@ -71,13 +71,29 @@ export function useManifestMonitor({
         timestamp: new Date(),
       }));
 
+      const freshSegments = timestamped.filter((segment) => {
+        const key = [
+          segment.uri,
+          segment.cue?.type,
+          segment.cue?.rawTag,
+          segment.mediaSequence,
+          segment.cue?.spliceEventId,
+        ].join('|');
+
+        if (seenEventKeys.current.has(`seg:${key}`)) return false;
+        seenEventKeys.current.add(`seg:${key}`);
+        return true;
+      });
+
+      if (freshSegments.length === 0) return;
+
       setHistoricalSegments((prev) => {
-        const combined = [...prev, ...timestamped];
+        const combined = [...prev, ...freshSegments];
         return combined.slice(-settings.maxSegments);
       });
 
       const newEvents: Scte35Event[] = [];
-      for (const segment of timestamped) {
+      for (const segment of freshSegments) {
         if (!segment.cue) continue;
 
         const key = [
@@ -88,8 +104,8 @@ export function useManifestMonitor({
           segment.cue.spliceEventId,
         ].join('|');
 
-        if (seenEventKeys.current.has(key)) continue;
-        seenEventKeys.current.add(key);
+        if (seenEventKeys.current.has(`evt:${key}`)) continue;
+        seenEventKeys.current.add(`evt:${key}`);
 
         newEvents.push({
           id: createEventId(),

@@ -19,6 +19,10 @@ import {
   saveSelectedVariant,
   saveSettings,
 } from './utils/storage';
+import {
+  readManifestUrlFromLocation,
+  writeManifestUrlToLocation,
+} from './utils/urlParams';
 
 function playAlertTone() {
   try {
@@ -41,16 +45,27 @@ function playAlertTone() {
 }
 
 function App() {
-  const [manifestUrl, setManifestUrl] = useState(loadManifestUrl);
+  const queryManifest = readManifestUrlFromLocation();
+  const [manifestUrl, setManifestUrl] = useState(
+    () => queryManifest?.url || loadManifestUrl()
+  );
   const [selectedVariant, setSelectedVariant] = useState(loadSelectedVariant);
-  const [isMonitoring, setIsMonitoring] = useState(false);
+  const [isMonitoring, setIsMonitoring] = useState(
+    () => Boolean(queryManifest?.url && queryManifest.autoStart)
+  );
   const [settings, setSettings] = useState<MonitorSettings>(loadSettings);
   const [filter, setFilter] = useState<SegmentFilter>(
     loadSettings().showOnlySignals ? 'scte35' : 'all'
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [playerError, setPlayerError] = useState<string | null>(null);
-  const autoStarted = useRef(false);
+  const autoStarted = useRef(Boolean(queryManifest?.url && queryManifest.autoStart));
+
+  useEffect(() => {
+    if (!queryManifest?.url) return;
+    saveManifestUrl(queryManifest.url);
+    writeManifestUrlToLocation(queryManifest.url);
+  }, [queryManifest?.url]);
 
   const handleNewEvents = useCallback(
     (newEvents: Scte35Event[]) => {
@@ -129,6 +144,7 @@ function App() {
   const handleManifestUrlChange = (url: string) => {
     setManifestUrl(url);
     saveManifestUrl(url);
+    writeManifestUrlToLocation(url);
     setPlayerError(null);
   };
 

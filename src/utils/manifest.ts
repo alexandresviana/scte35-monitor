@@ -1,6 +1,8 @@
 import axios from 'axios';
 import { Parser } from 'm3u8-parser';
 import type { ManifestData, Segment, VariantInfo } from '../types';
+import { parseDashMpd } from './dash';
+import { detectFormatFromContent, detectStreamFormat, type StreamFormat } from './format';
 import { parseScte35FromTag } from './scte35';
 
 export function parseManifest(manifestContent: string): ManifestData {
@@ -18,6 +20,7 @@ export function parseManifest(manifestContent: string): ManifestData {
     endList: Boolean(manifest.endlist),
     playlistType: manifest.playlistType ?? 'UNKNOWN',
     version: manifest.version,
+    format: 'hls',
   };
 }
 
@@ -61,6 +64,12 @@ export function enrichSegmentsFromRaw(rawContent: string, baseMediaSequence = 0)
 }
 
 export function extractVariants(manifestContent: string, manifestUrl: string): VariantInfo[] {
+  const format = detectFormatFromContent(manifestContent);
+
+  if (format === 'dash') {
+    return parseDashMpd(manifestContent, manifestUrl).variants;
+  }
+
   const parser = new Parser();
   parser.push(manifestContent);
   parser.end();
@@ -96,29 +105,33 @@ export function formatVariantLabel(variant: VariantInfo, index: number): string 
   return parts.join(' · ');
 }
 
-export function assertValidManifestContent(content: string): void {
+export function assertValidManifestContent(content: string): StreamFormat {
   const trimmed = content.trim();
 
   if (
-    trimmed.startsWith('<!DOCTYPE') ||
-    trimmed.startsWith('<!doctype') ||
-    trimmed.startsWith('<html') ||
-    trimmed.startsWith('<HTML')
+    trimmed.startsWith('<!DOCTYPE html') ||
+    trimmed.startsWith('<!doctype html') ||
+    (trimmed.startsWith('<html') && !/<MPD[\s>]/i.test(trimmed))
   ) {
     throw new Error(
-      'Resposta HTML recebida em vez de manifest HLS. Verifique se o proxy CORS está ativo no deploy (Cloudflare Pages Function em /proxy).'
+      'Resposta HTML recebida em vez de manifest. Ative o proxy CORS ou use uma URL com CORS liberado.'
     );
   }
 
-  if (!trimmed.startsWith('#EXTM3U')) {
-    throw new Error('Conteúdo inválido: manifest HLS deve começar com #EXTM3U');
+  const format = detectFormatFromContent(trimmed);
+  if (format === 'unknown') {
+    throw new Error(
+      'Conteúdo inválido: esperado manifest HLS (#EXTM3U) ou DASH (<MPD>).'
+    );
   }
+
+  return format;
 }
 
 export async function fetchManifestText(
   url: string,
   useCorsProxy: boolean
-): Promise<string> {
+): Promise<{ content: string; format: StreamFormat }> {
   const fetchUrl = useCorsProxy
     ? `/proxy?url=${encodeURIComponent(url)}`
     : url;
@@ -126,11 +139,43 @@ export async function fetchManifestText(
   const response = await axios.get<string>(fetchUrl, {
     responseType: 'text',
     timeout: 15000,
-    headers: useCorsProxy ? undefined : { Accept: 'application/vnd.apple.mpegurl, text/plain, */*' },
+    headers: useCorsProxy
+      ? undefined
+      : {
+          Accept:
+            'application/dash+xml, application/vnd.apple.mpegurl, application/x-mpegURL, text/xml, text/plain, */*',
+        },
   });
 
-  assertValidManifestContent(response.data);
-  return response.data;
+  const format = assertValidManifestContent(response.data);
+  return { content: response.data, format };
+}
+
+export function parseAnyManifest(
+  content: string,
+  manifestUrl: string
+): { format: StreamFormat; variants: VariantInfo[]; manifest: ManifestData } {
+  const format = detectStreamFormat(manifestUrl, content);
+
+  if (format === 'dash') {
+    const parsed = parseDashMpd(content, manifestUrl);
+    return { format, variants: parsed.variants, manifest: parsed.manifest };
+  }
+
+  if (format === 'hls') {
+    const parsed = parseManifest(content);
+    const enriched = enrichSegmentsFromRaw(content, parsed.mediaSequence);
+    return {
+      format,
+      variants: extractVariants(content, manifestUrl),
+      manifest: {
+        ...parsed,
+        segments: enriched.length > 0 ? enriched : parsed.segments,
+      },
+    };
+  }
+
+  throw new Error('Formato de stream não suportado');
 }
 
 export function mergeManifestData(

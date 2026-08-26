@@ -1,7 +1,9 @@
 import type { MonitorStats } from '../types';
+import type { StreamFormat } from '../utils/format';
 
 interface StatsPanelProps {
   stats: MonitorStats;
+  streamFormat?: StreamFormat;
 }
 
 function StatCard({
@@ -21,9 +23,14 @@ function StatCard({
   );
 }
 
-export function StatsPanel({ stats }: StatsPanelProps) {
+export function StatsPanel({ stats, streamFormat }: StatsPanelProps) {
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
+      <StatCard
+        label="Formato"
+        value={streamFormat && streamFormat !== 'unknown' ? streamFormat.toUpperCase() : '—'}
+        accent="text-indigo-600"
+      />
       <StatCard label="Segmentos" value={stats.totalSegments} />
       <StatCard label="SCTE-35" value={stats.scte35Count} accent="text-amber-600" />
       <StatCard label="Cue Out" value={stats.cueOutCount} accent="text-orange-600" />

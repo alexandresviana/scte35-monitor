@@ -43,6 +43,8 @@ export interface ManifestData {
   endList: boolean;
   playlistType: string;
   version?: number;
+  format?: 'hls' | 'dash';
+  mediaPresentationDuration?: number;
 }
 
 export interface VariantInfo {

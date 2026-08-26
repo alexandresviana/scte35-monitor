@@ -7,7 +7,7 @@ import { VariantSelector } from './components/VariantSelector';
 import { SegmentList } from './components/SegmentList';
 import { EventLog } from './components/EventLog';
 import { SettingsPanel } from './components/SettingsPanel';
-import { useHlsPlayer } from './hooks/useHlsPlayer';
+import { useStreamPlayer } from './hooks/useStreamPlayer';
 import { useManifestMonitor } from './hooks/useManifestMonitor';
 import type { MonitorSettings, SegmentFilter, Scte35Event } from './types';
 import { exportEventsAsCsv, exportEventsAsJson } from './utils/export';
@@ -70,6 +70,7 @@ function App() {
     error,
     lastUpdate,
     isFetching,
+    streamFormat,
     fetchVariantPlaylist,
     clearHistory,
     formatVariantLabel,
@@ -81,7 +82,7 @@ function App() {
     onNewEvents: handleNewEvents,
   });
 
-  const { videoRef, goToLive, updateCuePoints } = useHlsPlayer({
+  const { videoRef, goToLive, updateCuePoints, activeFormat } = useStreamPlayer({
     manifestUrl,
     onError: setPlayerError,
   });
@@ -91,11 +92,17 @@ function App() {
 
     const exists = variants.some((variant) => variant.url === selectedVariant);
     if (!exists) {
+      // For DASH, keep monitoring/playing the MPD URL itself
+      if (streamFormat === 'dash') {
+        setSelectedVariant(manifestUrl);
+        saveSelectedVariant(manifestUrl);
+        return;
+      }
       const next = variants[0].url;
       setSelectedVariant(next);
       saveSelectedVariant(next);
     }
-  }, [variants, selectedVariant]);
+  }, [variants, selectedVariant, streamFormat, manifestUrl]);
 
   useEffect(() => {
     if (manifestData?.segments) {
@@ -122,6 +129,7 @@ function App() {
   const handleManifestUrlChange = (url: string) => {
     setManifestUrl(url);
     saveManifestUrl(url);
+    setPlayerError(null);
   };
 
   const handleVariantSelect = (url: string) => {
@@ -135,12 +143,17 @@ function App() {
   };
 
   const displayError = error ?? playerError;
+  const formatBadge = streamFormat !== 'unknown' ? streamFormat : activeFormat;
 
   return (
     <div className="min-h-screen bg-slate-100">
       <div className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">
         <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-          <Header isMonitoring={isMonitoring} isFetching={isFetching} />
+          <Header
+            isMonitoring={isMonitoring}
+            isFetching={isFetching}
+            streamFormat={formatBadge}
+          />
 
           <div className="mt-6 space-y-4">
             <ManifestInput
@@ -158,7 +171,7 @@ function App() {
               </div>
             )}
 
-            <StatsPanel stats={stats} />
+            <StatsPanel stats={stats} streamFormat={formatBadge} />
           </div>
         </section>
 
@@ -172,12 +185,29 @@ function App() {
               onGoLive={goToLive}
             />
 
-            <VariantSelector
-              variants={variants}
-              selectedVariant={selectedVariant}
-              formatVariantLabel={formatVariantLabel}
-              onSelect={handleVariantSelect}
-            />
+            {streamFormat === 'hls' && (
+              <VariantSelector
+                variants={variants}
+                selectedVariant={selectedVariant}
+                formatVariantLabel={formatVariantLabel}
+                onSelect={handleVariantSelect}
+              />
+            )}
+
+            {streamFormat === 'dash' && variants.length > 0 && (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="mb-2 text-sm font-semibold text-slate-800">
+                  Representations DASH detectadas
+                </h3>
+                <ul className="max-h-40 space-y-1 overflow-y-auto text-sm text-slate-600">
+                  {variants.map((variant, index) => (
+                    <li key={`${variant.name}-${index}`}>
+                      {formatVariantLabel(variant, index)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             <EventLog events={events} />
           </div>

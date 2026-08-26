@@ -1,25 +1,56 @@
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
 import Hls from 'hls.js';
+import dashjs from 'dashjs';
+import { detectFormatFromUrl, type StreamFormat } from '../utils/format';
 
-interface UseHlsPlayerOptions {
+interface UseStreamPlayerOptions {
   manifestUrl: string;
   onError?: (message: string) => void;
 }
 
-export function useHlsPlayer({ manifestUrl, onError }: UseHlsPlayerOptions) {
+export function useStreamPlayer({ manifestUrl, onError }: UseStreamPlayerOptions) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const dashRef = useRef<dashjs.MediaPlayerClass | null>(null);
+  const [activeFormat, setActiveFormat] = useState<StreamFormat>('unknown');
+
+  const destroyPlayers = useCallback(() => {
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+    if (dashRef.current) {
+      dashRef.current.reset();
+      dashRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !manifestUrl) return;
 
-    if (hlsRef.current) {
-      hlsRef.current.destroy();
-      hlsRef.current = null;
-    }
+    destroyPlayers();
+    const format = detectFormatFromUrl(manifestUrl);
+    setActiveFormat(format);
 
-    if (Hls.isSupported()) {
+    if (format === 'dash') {
+      try {
+        const player = dashjs.MediaPlayer().create();
+        player.updateSettings({
+          streaming: {
+            delay: { liveCatchup: true },
+          },
+        });
+        player.initialize(video, manifestUrl, true);
+        dashRef.current = player;
+
+        player.on(dashjs.MediaPlayer.events.ERROR, (event: { error?: { message?: string } }) => {
+          onError?.(event?.error?.message ?? 'Erro no player DASH.');
+        });
+      } catch {
+        onError?.('Falha ao inicializar player DASH.');
+      }
+    } else if (Hls.isSupported()) {
       const hls = new Hls({
         debug: false,
         enableWorker: true,
@@ -29,6 +60,7 @@ export function useHlsPlayer({ manifestUrl, onError }: UseHlsPlayerOptions) {
       hls.loadSource(manifestUrl);
       hls.attachMedia(video);
       hlsRef.current = hls;
+      setActiveFormat('hls');
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         video.play().catch(() => {
@@ -56,24 +88,33 @@ export function useHlsPlayer({ manifestUrl, onError }: UseHlsPlayerOptions) {
       });
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = manifestUrl;
+      setActiveFormat('hls');
       video.play().catch(() => {
         onError?.('Autoplay bloqueado. Clique em play para iniciar o vídeo.');
       });
     } else {
-      onError?.('HLS não suportado neste navegador.');
+      onError?.('Formato de stream não suportado neste navegador.');
     }
 
     return () => {
-      if (hlsRef.current) {
-        hlsRef.current.destroy();
-        hlsRef.current = null;
-      }
+      destroyPlayers();
     };
-  }, [manifestUrl, onError]);
+  }, [manifestUrl, onError, destroyPlayers]);
 
   const goToLive = useCallback(() => {
     const video = videoRef.current;
     const hls = hlsRef.current;
+    const dash = dashRef.current;
+
+    if (dash) {
+      try {
+        dash.seek(dash.duration());
+      } catch {
+        // ignore seek errors
+      }
+      video?.play();
+      return;
+    }
 
     if (hls) {
       hls.stopLoad();
@@ -107,17 +148,17 @@ export function useHlsPlayer({ manifestUrl, onError }: UseHlsPlayerOptions) {
         if (segment.cue) {
           const cue = new VTTCue(
             currentTime,
-            currentTime + segment.duration,
+            currentTime + Math.max(segment.duration, 0.1),
             JSON.stringify(segment.cue)
           );
           cue.line = -1;
           scteTrack.addCue(cue);
         }
-        currentTime += segment.duration;
+        currentTime += segment.duration || 0;
       }
     },
     []
   );
 
-  return { videoRef, goToLive, updateCuePoints };
+  return { videoRef, goToLive, updateCuePoints, activeFormat };
 }

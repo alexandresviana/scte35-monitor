@@ -8,13 +8,11 @@ import type {
   VariantInfo,
 } from '../types';
 import {
-  enrichSegmentsFromRaw,
-  extractVariants,
   fetchManifestText,
   formatVariantLabel,
-  mergeManifestData,
-  parseManifest,
+  parseAnyManifest,
 } from '../utils/manifest';
+import type { StreamFormat } from '../utils/format';
 import { hasScte35 } from '../utils/scte35';
 
 function createEventId(): string {
@@ -63,6 +61,7 @@ export function useManifestMonitor({
   const [error, setError] = useState<string | null>(null);
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
   const [isFetching, setIsFetching] = useState(false);
+  const [streamFormat, setStreamFormat] = useState<StreamFormat>('unknown');
   const seenEventKeys = useRef<Set<string>>(new Set());
 
   const updateHistoricalSegments = useCallback(
@@ -86,6 +85,7 @@ export function useManifestMonitor({
           segment.cue.type,
           segment.cue.rawTag,
           segment.mediaSequence,
+          segment.cue.spliceEventId,
         ].join('|');
 
         if (seenEventKeys.current.has(key)) continue;
@@ -109,67 +109,83 @@ export function useManifestMonitor({
     [settings.maxSegments, onNewEvents]
   );
 
-  const fetchMasterPlaylist = useCallback(async () => {
+  const fetchAndParse = useCallback(async () => {
     if (!manifestUrl) return;
 
     setIsFetching(true);
     try {
-      const content = await fetchManifestText(manifestUrl, settings.useCorsProxy);
-      const extracted = extractVariants(content, manifestUrl);
-      setVariants(extracted);
-      setError(null);
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Falha ao buscar master playlist.';
-      setError(message);
-    } finally {
-      setIsFetching(false);
-    }
-  }, [manifestUrl, settings.useCorsProxy]);
-
-  const fetchVariantPlaylist = useCallback(async () => {
-    if (!selectedVariant) return;
-
-    setIsFetching(true);
-    try {
-      const rawContent = await fetchManifestText(
-        selectedVariant,
+      const { content, format } = await fetchManifestText(
+        manifestUrl,
         settings.useCorsProxy
       );
-      const parsed = parseManifest(rawContent);
-      const enriched = enrichSegmentsFromRaw(rawContent, parsed.mediaSequence);
-      const merged = mergeManifestData(parsed, enriched);
+      const parsed = parseAnyManifest(content, manifestUrl);
 
-      setManifestData(merged);
-      updateHistoricalSegments(merged.segments);
+      setStreamFormat(format);
+      setVariants(parsed.variants);
+      setManifestData(parsed.manifest);
+      updateHistoricalSegments(parsed.manifest.segments);
       setLastUpdate(new Date());
       setError(null);
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Falha ao buscar variant playlist.';
+        err instanceof Error ? err.message : 'Falha ao buscar/analisar manifest.';
       setError(message);
     } finally {
       setIsFetching(false);
     }
-  }, [selectedVariant, settings.useCorsProxy, updateHistoricalSegments]);
+  }, [manifestUrl, settings.useCorsProxy, updateHistoricalSegments]);
 
   useEffect(() => {
-    if (manifestUrl && isMonitoring) {
-      fetchMasterPlaylist();
-    }
-  }, [manifestUrl, isMonitoring, fetchMasterPlaylist]);
+    if (!manifestUrl || !isMonitoring) return;
 
-  useEffect(() => {
-    if (!isMonitoring || !selectedVariant) return;
-
-    fetchVariantPlaylist();
-    const interval = setInterval(fetchVariantPlaylist, settings.pollIntervalMs);
+    fetchAndParse();
+    const interval = setInterval(fetchAndParse, settings.pollIntervalMs);
     return () => clearInterval(interval);
+  }, [manifestUrl, isMonitoring, settings.pollIntervalMs, fetchAndParse]);
+
+  // Keep selectedVariant in sync for HLS media playlists / DASH representations
+  useEffect(() => {
+    if (!isMonitoring || !selectedVariant || streamFormat !== 'hls') return;
+    if (selectedVariant === manifestUrl) return;
+
+    // For HLS multi-variant, also poll the selected media playlist for SCTE tags
+    let cancelled = false;
+
+    const pollVariant = async () => {
+      try {
+        const { content, format } = await fetchManifestText(
+          selectedVariant,
+          settings.useCorsProxy
+        );
+        if (cancelled || format !== 'hls') return;
+
+        const parsed = parseAnyManifest(content, selectedVariant);
+        setManifestData(parsed.manifest);
+        updateHistoricalSegments(parsed.manifest.segments);
+        setLastUpdate(new Date());
+        setError(null);
+      } catch (err) {
+        if (cancelled) return;
+        const message =
+          err instanceof Error ? err.message : 'Falha ao buscar variant playlist.';
+        setError(message);
+      }
+    };
+
+    pollVariant();
+    const interval = setInterval(pollVariant, settings.pollIntervalMs);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [
     isMonitoring,
     selectedVariant,
+    manifestUrl,
+    streamFormat,
     settings.pollIntervalMs,
-    fetchVariantPlaylist,
+    settings.useCorsProxy,
+    updateHistoricalSegments,
   ]);
 
   const stats = useMemo(
@@ -197,8 +213,9 @@ export function useManifestMonitor({
     error,
     lastUpdate,
     isFetching,
-    fetchMasterPlaylist,
-    fetchVariantPlaylist,
+    streamFormat,
+    fetchMasterPlaylist: fetchAndParse,
+    fetchVariantPlaylist: fetchAndParse,
     clearHistory,
     formatVariantLabel,
   };

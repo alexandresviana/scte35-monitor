@@ -1,6 +1,13 @@
 import { AlertTriangle } from 'lucide-react';
 import type { Segment } from '../types';
-import { formatDurationSeconds, getSignalColor, getSignalLabel, hasScte35 } from '../utils/scte35';
+import {
+  formatDurationSeconds,
+  formatOutMarker,
+  getSignalColor,
+  getSignalLabel,
+  hasScte35,
+  isCueOut,
+} from '../utils/scte35';
 
 interface SegmentRowProps {
   segment: Segment;
@@ -47,10 +54,12 @@ export function SegmentRow({ segment }: SegmentRowProps) {
           </div>
         </div>
 
-        {isSignal && (
+        {isSignal && segment.cue && (
           <div className="flex shrink-0 items-center gap-2 text-amber-800">
             <AlertTriangle size={18} />
-            <span className="text-sm font-semibold">SCTE-35</span>
+            <span className="text-sm font-semibold">
+              {formatOutMarker(segment.cue) ?? 'SCTE-35'}
+            </span>
           </div>
         )}
       </div>
@@ -63,7 +72,17 @@ export function SegmentRow({ segment }: SegmentRowProps) {
               <dt className="text-slate-500">Tipo</dt>
               <dd className="font-medium">{getSignalLabel(segment.cue.type)}</dd>
             </div>
-            {segment.cue.duration !== undefined && (
+            {isCueOut(segment.cue) && (
+              <div>
+                <dt className="text-slate-500">out=</dt>
+                <dd className="font-medium">
+                  {segment.cue.duration !== undefined
+                    ? formatDurationSeconds(segment.cue.duration)
+                    : '—'}
+                </dd>
+              </div>
+            )}
+            {!isCueOut(segment.cue) && segment.cue.duration !== undefined && (
               <div>
                 <dt className="text-slate-500">Ad break</dt>
                 <dd className="font-medium">{formatDurationSeconds(segment.cue.duration)}</dd>

@@ -1,6 +1,6 @@
 import { Clock3 } from 'lucide-react';
 import type { Scte35Event } from '../types';
-import { formatDurationSeconds, getSignalColor, getSignalLabel } from '../utils/scte35';
+import { formatOutMarker, getSignalColor, getSignalLabel } from '../utils/scte35';
 
 interface EventLogProps {
   events: Scte35Event[];
@@ -43,15 +43,10 @@ export function EventLog({ events }: EventLogProps) {
                     <span
                       className={`rounded-full px-2 py-0.5 text-xs font-semibold ${badgeColors[color]}`}
                     >
-                      {getSignalLabel(event.cue.type)}
+                      {formatOutMarker(event.cue) ?? getSignalLabel(event.cue.type)}
                     </span>
                   </div>
                   <p className="mt-1 truncate text-sm text-slate-700">{event.segmentUri}</p>
-                  {event.cue.duration !== undefined && (
-                    <p className="text-xs text-slate-500">
-                      Ad break: {formatDurationSeconds(event.cue.duration)}
-                    </p>
-                  )}
                 </div>
               </div>
             );

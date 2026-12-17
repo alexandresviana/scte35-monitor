@@ -375,6 +375,22 @@ export function hasScte35(segment: { cue?: Scte35Cue }): boolean {
   return segment.cue !== undefined;
 }
 
+export function isCueOut(cue: Pick<Scte35Cue, 'type' | 'outOfNetwork'>): boolean {
+  return cue.type.includes('OUT') || cue.outOfNetwork === true;
+}
+
+export function isCueIn(cue: Pick<Scte35Cue, 'type' | 'outOfNetwork'>): boolean {
+  return cue.type.includes('IN') || cue.outOfNetwork === false;
+}
+
+export function formatOutMarker(cue: Scte35Cue): string | null {
+  if (isCueOut(cue)) {
+    return cue.duration !== undefined ? `out=${formatDurationSeconds(cue.duration)}` : 'out=';
+  }
+  if (isCueIn(cue)) return 'in';
+  return null;
+}
+
 export function getSignalLabel(type: Scte35SignalType): string {
   const labels: Record<Scte35SignalType, string> = {
     'SCTE35-OUT': 'Ad Break Out',

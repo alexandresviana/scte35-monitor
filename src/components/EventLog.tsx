@@ -1,6 +1,6 @@
 import { Clock3 } from 'lucide-react';
 import type { Scte35Event } from '../types';
-import { getSignalColor, getSignalLabel } from '../utils/scte35';
+import { formatDurationSeconds, getSignalColor, getSignalLabel } from '../utils/scte35';
 
 interface EventLogProps {
   events: Scte35Event[];
@@ -48,7 +48,9 @@ export function EventLog({ events }: EventLogProps) {
                   </div>
                   <p className="mt-1 truncate text-sm text-slate-700">{event.segmentUri}</p>
                   {event.cue.duration !== undefined && (
-                    <p className="text-xs text-slate-500">Duração: {event.cue.duration}s</p>
+                    <p className="text-xs text-slate-500">
+                      Ad break: {formatDurationSeconds(event.cue.duration)}
+                    </p>
                   )}
                 </div>
               </div>

@@ -1,4 +1,5 @@
 import type { ManifestData, Segment, Scte35Cue, VariantInfo } from '../types';
+import { decodeScte35Payload } from './scte35';
 
 const SCTE35_SCHEMES = [
   'urn:scte:scte35:2013:xml',
@@ -63,51 +64,16 @@ function elementsByLocalName(root: ParentNode, localName: string): Element[] {
   ).filter((el) => el.localName.toLowerCase() === lower);
 }
 
-function decodeScte35Binary(base64: string): Partial<Scte35Cue> | null {
-  try {
-    const normalized = base64.replace(/-/g, '+').replace(/_/g, '/');
-    const binary = atob(normalized);
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-    if (bytes.length < 20 || bytes[0] !== 0xfc) return null;
-
-    const spliceCommandType = bytes[13];
-    if (spliceCommandType !== 0x05) {
-      return {
-        type: 'SCTE35-SIGNAL',
-        base64Payload: base64,
-      };
-    }
-
-    const spliceEventId =
-      ((bytes[14] << 24) | (bytes[15] << 16) | (bytes[16] << 8) | bytes[17]) >>> 0;
-    const flags = bytes[19];
-    const outOfNetwork = (flags & 0x80) !== 0;
-
-    return {
-      type: outOfNetwork ? 'SCTE35-CUE-OUT' : 'SCTE35-CUE-IN',
-      outOfNetwork,
-      spliceEventId: String(spliceEventId),
-      base64Payload: base64,
-    };
-  } catch {
-    return {
-      type: 'SCTE35-SIGNAL',
-      base64Payload: base64,
-    };
-  }
-}
-
 function inferCueFromEventPayload(payload: string, eventXml: string): Scte35Cue {
-  const binaryCue =
-    /^[A-Za-z0-9+/_=-]+$/.test(payload.trim()) && payload.trim().length > 16
-      ? decodeScte35Binary(payload.trim())
-      : null;
+  const binaryCue = decodeScte35Payload(payload.trim());
 
   if (binaryCue?.type) {
     return {
       type: binaryCue.type,
       outOfNetwork: binaryCue.outOfNetwork,
       spliceEventId: binaryCue.spliceEventId,
+      uniqueProgramId: binaryCue.uniqueProgramId,
+      spliceImmediate: binaryCue.spliceImmediate,
       duration: binaryCue.duration,
       base64Payload: binaryCue.base64Payload ?? payload.trim(),
       rawTag: eventXml.slice(0, 500),
@@ -207,7 +173,7 @@ function parseEventStreams(
       const payload = binary || textContent(event) || event.outerHTML;
       const cue = inferCueFromEventPayload(payload, event.outerHTML);
 
-      if (duration !== undefined) cue.duration = duration;
+      if (duration !== undefined && cue.duration === undefined) cue.duration = duration;
       if (eventId) cue.spliceEventId = cue.spliceEventId ?? eventId;
       cue.dateRangeId = eventId;
       cue.programId = scheme;

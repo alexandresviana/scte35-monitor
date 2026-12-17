@@ -1,6 +1,6 @@
 import { AlertTriangle } from 'lucide-react';
 import type { Segment } from '../types';
-import { getSignalColor, getSignalLabel, hasScte35 } from '../utils/scte35';
+import { formatDurationSeconds, getSignalColor, getSignalLabel, hasScte35 } from '../utils/scte35';
 
 interface SegmentRowProps {
   segment: Segment;
@@ -65,8 +65,8 @@ export function SegmentRow({ segment }: SegmentRowProps) {
             </div>
             {segment.cue.duration !== undefined && (
               <div>
-                <dt className="text-slate-500">Duração</dt>
-                <dd className="font-medium">{segment.cue.duration}s</dd>
+                <dt className="text-slate-500">Ad break</dt>
+                <dd className="font-medium">{formatDurationSeconds(segment.cue.duration)}</dd>
               </div>
             )}
             {segment.cue.programId && (
